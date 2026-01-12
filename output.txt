@@ -1,0 +1,135 @@
+[32m📄 .env[39m
+    Contenu :
+    DISCORD_TOKEN=MTQ1ODAxODgwMDU4NTgwMTkyMA.GY428i.3b3we_lY1Irs5VjFK3-4bsSbS_eSF4vG45kEfU
+    DISCORD_CLIENT_ID=1458018800585801920
+[32m📁 src[39m
+[32m    📄 index.ts[39m
+        Contenu :
+        import "dotenv/config";
+        import { Client, GatewayIntentBits, REST, Routes, SlashCommandBuilder, ChatInputCommandInteraction } from "discord.js";
+        import Parser from "rss-parser";
+        
+        const token = process.env.DISCORD_TOKEN!;
+        const clientId = process.env.DISCORD_CLIENT_ID!;
+        
+        if (!token || !clientId) {
+          throw new Error("Ajoute DISCORD_TOKEN et DISCORD_CLIENT_ID dans .env");
+        }
+        
+        const client = new Client({
+          intents: [GatewayIntentBits.Guilds],
+        });
+        
+        const parser = new Parser();
+        
+        const commands = [
+          new SlashCommandBuilder()
+            .setName("veille")
+            .setDescription("Veille techno Rails/Ruby")
+            .addSubcommand((sub) =>
+              sub
+                .setName("run")
+                .setDescription("Récupère les derniers articles sur un sujet")
+                .addStringOption((opt) =>
+                  opt.setName("sujet").setDescription("Ex: heroku, rails, hotwire").setRequired(true)
+                )
+            )
+        ].map(cmd => cmd.toJSON());
+        
+        async function registerCommands() {
+          const rest = new REST({ version: "10" }).setToken(token);
+          await rest.put(Routes.applicationCommands(clientId), { body: commands });
+          console.log("✅ Slash commands enregistrées");
+        }
+        
+        async function fetchArticles(sujet: string) {
+          // MVP: sources RSS simples. On peut en ajouter 50 après.
+          const feeds = [
+            { name: "Ruby Weekly", url: "https://rubyweekly.com/rss" },
+            { name: "Rails Blog", url: "https://rubyonrails.org/feed.xml" },
+            { name: "DEV Ruby", url: "https://dev.to/feed/tag/ruby" },
+            { name: "DEV Rails", url: "https://dev.to/feed/tag/rails" },
+          ];
+        
+          const items: { title: string; link: string; date?: string; source: string }[] = [];
+        
+          for (const feed of feeds) {
+            try {
+              const data = await parser.parseURL(feed.url);
+              for (const it of data.items) {
+                const title = it.title || "";
+                const link = it.link || "";
+                const date = it.isoDate || it.pubDate || "";
+                if (!link) continue;
+        
+                // Filtre simple: on garde si le sujet apparaît dans titre ou lien
+                const hay = (title + " " + link).toLowerCase();
+                if (hay.includes(sujet.toLowerCase())) {
+                  items.push({ title, link, date, source: feed.name });
+                }
+              }
+            } catch (e) {
+              console.warn(`⚠️ RSS KO: ${feed.name}`, e);
+            }
+          }
+        
+          // Dédoublonnage par lien
+          const unique = new Map<string, typeof items[number]>();
+          for (const it of items) unique.set(it.link, it);
+        
+          // Tri date desc si possible
+          const sorted = Array.from(unique.values()).sort((a, b) => {
+            const da = a.date ? Date.parse(a.date) : 0;
+            const db = b.date ? Date.parse(b.date) : 0;
+            return db - da;
+          });
+        
+          return sorted.slice(0, 20);
+        }
+        
+        client.on("interactionCreate", async (interaction) => {
+          if (!interaction.isChatInputCommand()) return;
+          if (interaction.commandName !== "veille") return;
+        
+          const sub = interaction.options.getSubcommand();
+          if (sub === "run") {
+            const sujet = interaction.options.getString("sujet", true);
+        
+            await interaction.reply(`🔎 Je cherche les derniers articles sur **${sujet}**...`);
+        
+            const articles = await fetchArticles(sujet);
+        
+            if (articles.length === 0) {
+              await interaction.editReply(`Rien trouvé pour **${sujet}** (soit c’est calme, soit internet est en panne, ce qui serait cohérent).`);
+              return;
+            }
+        
+            const lines = articles.map((a, i) => `**${i + 1}.** [${a.title}](${a.link}) *(source: ${a.source})*`);
+            const msg = `📌 **Veille: ${sujet}**\n\n` + lines.join("\n");
+        
+            // Discord limite la taille des messages, on tronque si besoin
+            await interaction.editReply(msg.slice(0, 1900));
+          }
+        });
+        
+        client.once("ready", () => {
+          console.log(`🤖 Connecté en tant que ${client.user?.tag}`);
+        });
+        
+        registerCommands()
+          .then(() => client.login(token))
+          .catch(console.error);
+        
+[32m📄 tsconfig.json[39m
+    Contenu :
+    {
+      "compilerOptions": {
+        "target": "ES2022",
+        "module": "NodeNext",
+        "moduleResolution": "NodeNext",
+        "esModuleInterop": true,
+        "strict": true,
+        "skipLibCheck": true
+      }
+    }
+    
